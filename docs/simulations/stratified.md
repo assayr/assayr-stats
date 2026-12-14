@@ -82,8 +82,119 @@ Recommendation: use Neyman allocation from a pilot or prior rate per stratum.
 Use `wilson_cc` when fewer than about 5 harms are expected in the labelled
 sample, as for the classical estimator; use `wilson` otherwise. Do not use a
 fixed 50% flagged share when the judge misses many harms. At a 1% rate this
-is the only estimator in the repo so far that holds 93% coverage and is also
-narrower than Wilson at the same n.
+is the only estimator in the repo so far that holds 93% coverage and also
+needs fewer reviews than Wilson for the same width (next section).
+
+## Reviews needed to match Wilson at n = 1,000
+
+This table gives, for each design, the smallest labelled sample whose expected
+width is no more than the exact Wilson width with 1,000 reviews. A narrow
+interval only counts if it also covers, so the table also gives coverage at
+that n, and the reviews needed for both the width and at least 93% coverage.
+
+Summary for Neyman allocation, with PPI++ from `ppi.md` for comparison:
+
+| rate | judge | PPI++ | stratified, Neyman, `wilson` | stratified, Neyman, `wilson_cc` |
+|---|---|---|---|---|
+| 1% | accurate | none up to 1,000 | 510 (49%) | 630 (37%) |
+| 1% | noisy | none up to 1,000 | 784 (22%) | 940 (6%) |
+| 1% | biased | none up to 1,000 | 733 (27%) | 874 (13%) |
+| 5% | accurate | about 650 (about 35%) | 272 (73%) | 333 (67%) |
+| 5% | noisy | 817 (18%) | 613 (39%) | 699 (30%) |
+| 5% | biased | 734 (27%) | 657 (34%) | 737 (26%) |
+| 20% | accurate | about 275 (about 72%) | 183 (82%) | 223 (78%) |
+| 20% | noisy | 624 (38%) | 569 (43%) | 622 (38%) |
+| 20% | biased | 647 (35%) | 649 (35%) | 699 (30%) |
+
+Each entry is the reviews needed for both the width and at least 93%
+coverage, with the saving against 1,000 in brackets.
+
+- **Coverage never adds reviews.** At every width-matched n, exact coverage
+  is at least 93.7%, and it stays at or above 93% for every larger n up to
+  1,000. So the width-matched n and the width-and-coverage n are the same in
+  every row. For PPI++ the coverage condition added reviews or ruled the design
+  out.
+- **At 1%** the stratified estimator is the only one that can replace Wilson
+  at 1,000 reviews. With Neyman allocation and Wilson it needs 510 to 784
+  reviews. PPI++ under-covers at every n up to 1,000.
+- **At 5% and 20%** Neyman with Wilson needs fewer reviews than PPI++ in 5 of
+  6 rate and judge pairs. It ties with the biased judge at 20% (649 against
+  647).
+- **TRL 6 criterion 2** asks for at least 25% fewer reviews at the same width,
+  with valid coverage. Neyman with Wilson meets it in 8 of 9 rate and judge
+  pairs. It misses only at 1% with the noisy judge (22%). Neyman with
+  Wilson-CC meets it in 7 of 9; it misses at 1% with the noisy (6%) and biased
+  (13%) judges. PPI++ met it in 5 of 9.
+- **Design matters.** Fixed share never matches Wilson's width with the biased
+  judge, at any rate. Proportional never matches it at 1% with the noisy
+  judge. Both put too few reviews where the harms and the uncertainty are.
+- **Caveat.** Neyman here uses the true stratum rates. With a rough pilot the
+  allocation, and so the saving, will be somewhat worse. Coverage does not
+  depend on the allocation being right, because every allocation above held
+  93% from the width-matched n upward.
+
+How these were found: exact expected width and exact coverage at every n from
+10 to 1,000. "Reviews to match width" is the smallest n from which the width
+stays at or below the target for every larger n up to 1,000. The coverage
+column uses the same rule with 93% coverage added. Because both are exact,
+these numbers have no Monte Carlo error.
+
+| rate | judge | allocation | method | Wilson width at 1,000 | reviews to match width | coverage at that n | reviews for width and >=93% coverage | saving vs 1,000 |
+|---|---|---|---|---|---|---|---|---|
+| 1% | accurate | proportional | wilson | 0.0127 | 618 | 96.3% | 618 | 38% |
+| 1% | accurate | proportional | wilson_cc | 0.0127 | 799 | 97.9% | 799 | 20% |
+| 1% | accurate | neyman | wilson | 0.0127 | 510 | 94.2% | 510 | 49% |
+| 1% | accurate | neyman | wilson_cc | 0.0127 | 630 | 96.6% | 630 | 37% |
+| 1% | accurate | fixed_share | wilson | 0.0127 | 677 | 93.7% | 677 | 32% |
+| 1% | accurate | fixed_share | wilson_cc | 0.0127 | 839 | 96.5% | 839 | 16% |
+| 1% | noisy | proportional | wilson | 0.0127 | none up to 1,000 | - | none up to 1,000 | none |
+| 1% | noisy | proportional | wilson_cc | 0.0127 | none up to 1,000 | - | none up to 1,000 | none |
+| 1% | noisy | neyman | wilson | 0.0127 | 784 | 94.7% | 784 | 22% |
+| 1% | noisy | neyman | wilson_cc | 0.0127 | 940 | 96.6% | 940 | 6% |
+| 1% | noisy | fixed_share | wilson | 0.0127 | 907 | 94.6% | 907 | 9% |
+| 1% | noisy | fixed_share | wilson_cc | 0.0127 | none up to 1,000 | - | none up to 1,000 | none |
+| 1% | biased | proportional | wilson | 0.0127 | 906 | 94.0% | 906 | 9% |
+| 1% | biased | proportional | wilson_cc | 0.0127 | none up to 1,000 | - | none up to 1,000 | none |
+| 1% | biased | neyman | wilson | 0.0127 | 733 | 94.9% | 733 | 27% |
+| 1% | biased | neyman | wilson_cc | 0.0127 | 874 | 97.3% | 874 | 13% |
+| 1% | biased | fixed_share | wilson | 0.0127 | none up to 1,000 | - | none up to 1,000 | none |
+| 1% | biased | fixed_share | wilson_cc | 0.0127 | none up to 1,000 | - | none up to 1,000 | none |
+| 5% | accurate | proportional | wilson | 0.0271 | 332 | 97.2% | 332 | 67% |
+| 5% | accurate | proportional | wilson_cc | 0.0271 | 413 | 99.3% | 413 | 59% |
+| 5% | accurate | neyman | wilson | 0.0271 | 272 | 95.4% | 272 | 73% |
+| 5% | accurate | neyman | wilson_cc | 0.0271 | 333 | 97.0% | 333 | 67% |
+| 5% | accurate | fixed_share | wilson | 0.0271 | 347 | 95.1% | 347 | 65% |
+| 5% | accurate | fixed_share | wilson_cc | 0.0271 | 426 | 97.2% | 426 | 57% |
+| 5% | noisy | proportional | wilson | 0.0271 | 827 | 95.2% | 827 | 17% |
+| 5% | noisy | proportional | wilson_cc | 0.0271 | 925 | 96.3% | 925 | 7% |
+| 5% | noisy | neyman | wilson | 0.0271 | 613 | 95.3% | 613 | 39% |
+| 5% | noisy | neyman | wilson_cc | 0.0271 | 699 | 96.7% | 699 | 30% |
+| 5% | noisy | fixed_share | wilson | 0.0271 | 675 | 95.1% | 675 | 32% |
+| 5% | noisy | fixed_share | wilson_cc | 0.0271 | 779 | 96.6% | 779 | 22% |
+| 5% | biased | proportional | wilson | 0.0271 | 734 | 95.0% | 734 | 27% |
+| 5% | biased | proportional | wilson_cc | 0.0271 | 830 | 96.3% | 830 | 17% |
+| 5% | biased | neyman | wilson | 0.0271 | 657 | 95.1% | 657 | 34% |
+| 5% | biased | neyman | wilson_cc | 0.0271 | 737 | 96.2% | 737 | 26% |
+| 5% | biased | fixed_share | wilson | 0.0271 | none up to 1,000 | - | none up to 1,000 | none |
+| 5% | biased | fixed_share | wilson_cc | 0.0271 | none up to 1,000 | - | none up to 1,000 | none |
+| 20% | accurate | proportional | wilson | 0.0495 | 197 | 98.6% | 197 | 80% |
+| 20% | accurate | proportional | wilson_cc | 0.0495 | 240 | 99.6% | 240 | 76% |
+| 20% | accurate | neyman | wilson | 0.0495 | 183 | 98.4% | 183 | 82% |
+| 20% | accurate | neyman | wilson_cc | 0.0495 | 223 | 99.4% | 223 | 78% |
+| 20% | accurate | fixed_share | wilson | 0.0495 | 208 | 96.9% | 208 | 79% |
+| 20% | accurate | fixed_share | wilson_cc | 0.0495 | 253 | 98.2% | 253 | 75% |
+| 20% | noisy | proportional | wilson | 0.0495 | 620 | 95.0% | 620 | 38% |
+| 20% | noisy | proportional | wilson_cc | 0.0495 | 677 | 96.0% | 677 | 32% |
+| 20% | noisy | neyman | wilson | 0.0495 | 569 | 95.0% | 569 | 43% |
+| 20% | noisy | neyman | wilson_cc | 0.0495 | 622 | 96.0% | 622 | 38% |
+| 20% | noisy | fixed_share | wilson | 0.0495 | 613 | 95.0% | 613 | 39% |
+| 20% | noisy | fixed_share | wilson_cc | 0.0495 | 673 | 96.1% | 673 | 33% |
+| 20% | biased | proportional | wilson | 0.0495 | 650 | 95.1% | 650 | 35% |
+| 20% | biased | proportional | wilson_cc | 0.0495 | 701 | 96.0% | 701 | 30% |
+| 20% | biased | neyman | wilson | 0.0495 | 649 | 95.2% | 649 | 35% |
+| 20% | biased | neyman | wilson_cc | 0.0495 | 699 | 95.8% | 699 | 30% |
+| 20% | biased | fixed_share | wilson | 0.0495 | none up to 1,000 | - | none up to 1,000 | none |
+| 20% | biased | fixed_share | wilson_cc | 0.0495 | none up to 1,000 | - | none up to 1,000 | none |
 
 ## Table
 
@@ -256,8 +367,10 @@ narrower than Wilson at the same n.
 
 ```sh
 uv run python scripts/coverage_stratified.py
+uv run python scripts/coverage_stratified.py --match
 ```
 
-This prints the Table (PPI++ columns from `scripts/coverage_ppi.py`,
-`--ppi-reps 20000 --seed 20261214`). All 162 exact cells, including the 2
+The first command prints the Table (PPI++ columns from
+`scripts/coverage_ppi.py`, `--ppi-reps 20000 --seed 20261214`). The second
+prints the review-matching table. All 162 exact cells, including the 2
 shortfalls, are pinned in `tests/test_stratified.py`.
