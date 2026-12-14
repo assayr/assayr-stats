@@ -75,6 +75,45 @@ about 50 harms are expected in the labelled sample. At FCA-like harm rates of
 1% that means more than 5,000 labels, so a small-sample-safe PPI interval is
 needed before PPI can count towards TRL 6 criteria 1 and 2.
 
+## Reviews needed to match Wilson at n = 1,000
+
+This table gives the smallest labelled sample at which PPI++'s mean width equals
+the mean Wilson width with 1,000 reviews. A narrow interval only counts if it
+also covers, so the table also gives PPI++ coverage at that n, and the reviews
+needed for both the width and at least 93% coverage.
+
+| rate | judge | Wilson width at 1,000 | reviews to match width | PPI++ coverage at that n | reviews for width and >=93% coverage | saving vs 1,000 |
+|---|---|---|---|---|---|---|
+| 1% | accurate | 0.0127 | 446 | 89.7% **<93%** | none up to 1,000 | none |
+| 1% | noisy | 0.0127 | 866 | 92.2% **<93%** | none up to 1,000 | none |
+| 1% | biased | 0.0127 | 814 | 91.4% **<93%** | none up to 1,000 | none |
+| 5% | accurate | 0.0271 | 216 | 88.2% **<93%** | about 650 | about 35% |
+| 5% | noisy | 0.0271 | 817 | 94.2% | 817 | 18% |
+| 5% | biased | 0.0271 | 734 | 93.7% | 734 | 27% |
+| 20% | accurate | 0.0495 | 102 | 92.2% **<93%** | about 275 | about 72% |
+| 20% | noisy | 0.0495 | 624 | 94.8% | 624 | 38% |
+| 20% | biased | 0.0495 | 647 | 94.4% | 647 | 35% |
+
+- On width alone PPI++ saves 13% to 90% of reviews. Once coverage must also
+  hold, the saving shrinks or disappears.
+- At 1% PPI++ under-covers at every n up to 1,000 with every judge, so it cannot
+  replace Wilson at 1,000 reviews.
+- The accurate judge needs the most extra reviews, because its interval
+  collapses when the sample holds few harms: about 650 at 5% (not 216) and
+  about 275 at 20% (not 102).
+- Against TRL 6 criterion 2 (at least 25% fewer reviews at the same width, with
+  valid coverage), PPI++ meets it at 20% for all three judges and at 5% for the
+  accurate and biased judges. It misses with the noisy judge at 5% (18%) and at
+  1% for every judge.
+
+How these were found: the width-matched n is a bisection over n from 10 to
+1,000, with 4,000 repeats per step (mean width has little Monte Carlo error).
+Coverage at that n uses 20,000 repeats. The two "about" values come from a
+scan of n in steps of 50 (5%) and 25 (20%), with 20,000 repeats each. Coverage
+sits at 93.0% to 93.1% just below them (from n = 550 at 5% and from n = 175 at
+20%), so the value given is where it stays above 93%. All runs use the same
+simulation as the main table, through `simulate` in `scripts/coverage_ppi.py`.
+
 ## Table
 
 | rate | n | judge | method | coverage | mean width | Wilson width | width / Wilson | median effective n | mean lam |
