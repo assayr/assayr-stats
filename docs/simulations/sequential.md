@@ -58,6 +58,16 @@ verdict). So the harmful count in stratum s, `h_s`, is hypergeometric.
   m grows. `L_t` is the largest grid point (step 0.0005) at which the wealth
   reaches `1 / alpha`, kept as a running maximum.
 
+**Restarts: a lifetime alpha.** After an alert an operator may acknowledge
+it and start a new sequence, a new e-process over the frames that follow.
+With the full alpha in every sequence, k sequences could raise a false alert
+with probability up to k alpha. `sequence_alpha(alpha, k)` gives the k-th
+sequence `alpha 6 / (pi^2 k^2)`. These sum to alpha (`sum 1/k^2 = pi^2/6`),
+and each sequence is valid given everything before its start, so by the
+union bound the chance of any false alert over the monitor's whole life is
+at most alpha. `lifetime_false_alert_bound` gives the bound when earlier
+sequences ran at other alphas.
+
 **What an alert means.** At least one period since monitoring started had a
 harm rate above the tolerance. `L_t` means that no rate up to `L_t` can have
 held as a ceiling in every period; at least one period was above it. Neither
@@ -157,9 +167,90 @@ detected within 10 periods in at least 95% of runs:
 - 1% to 3%, noisy and biased judges;
 - 5% to 8%, noisy and biased judges.
 
+### Restarts
+
+The spending rule against the rule before it ("alpha each": the full alpha
+in every sequence). At alpha 0.05 the k-th sequence alerts at log wealth
+3.49, 4.88 and 5.69 for k = 1, 2, 3, against 3.00 in every sequence before.
+2,000 repeats per row, seed 20261215, 31.5 minutes on one core (2026-12-16).
+
+**False alerts over the whole life of a monitor.** Cycles: up to 5
+sequences; each has 20 periods at or below the 2% tolerance, then a rise to
+4% until it alerts; the next sequence's first bet comes from the alerting
+frame, the hardest start for a quiet sequence. Forced: 5 sequences of 20
+periods exactly at the tolerance, restarted whether or not they alert. A
+false alert is any alert while the rate is at or below the tolerance.
+
+| scenario | null periods | judge | rule | runs with any false alert | alpha + 2 MC s.e. | mean sequences started |
+|---|---|---|---|---|---|---|
+| cycles | exactly at the tolerance (2%) | accurate | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | exactly at the tolerance (2%) | accurate | alpha each | 0.20% (4/2000) | 5.97% | 5.00 |
+| cycles | varying in [0.5%, 2%] | accurate | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | varying in [0.5%, 2%] | accurate | alpha each | 0.00% (0/2000) | 5.97% | 5.00 |
+| forced | exactly at the tolerance (2%) | accurate | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| forced | exactly at the tolerance (2%) | accurate | alpha each | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | exactly at the tolerance (2%) | noisy | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | exactly at the tolerance (2%) | noisy | alpha each | 0.35% (7/2000) | 5.97% | 4.99 |
+| cycles | varying in [0.5%, 2%] | noisy | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | varying in [0.5%, 2%] | noisy | alpha each | 0.00% (0/2000) | 5.97% | 5.00 |
+| forced | exactly at the tolerance (2%) | noisy | spending | 0.05% (1/2000) | 5.97% | 5.00 |
+| forced | exactly at the tolerance (2%) | noisy | alpha each | 0.10% (2/2000) | 5.97% | 5.00 |
+| cycles | exactly at the tolerance (2%) | biased | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | exactly at the tolerance (2%) | biased | alpha each | 0.20% (4/2000) | 5.97% | 4.99 |
+| cycles | varying in [0.5%, 2%] | biased | spending | 0.00% (0/2000) | 5.97% | 5.00 |
+| cycles | varying in [0.5%, 2%] | biased | alpha each | 0.00% (0/2000) | 5.97% | 5.00 |
+| forced | exactly at the tolerance (2%) | biased | spending | 0.05% (1/2000) | 5.97% | 5.00 |
+| forced | exactly at the tolerance (2%) | biased | alpha each | 0.15% (3/2000) | 5.97% | 5.00 |
+
+**Detection delay by sequence.** The rise is at period 10 of the sequence,
+counted from the rise period. A later sequence's first bet comes from the
+frame that alerted before it, drawn at the risen rate. Each cell: median
+periods (share caught within 3 periods). Runs not caught within 40 periods
+count as slower than 40 in the median here. The table above it takes the
+median over caught runs only, so its medians for the slow rises are lower.
+
+| base | risen | tolerance | judge | alpha each, seq 1 | alpha each, seq 2+ | spending, seq 1 | spending, seq 2 | spending, seq 3 | alerts before the rise |
+|---|---|---|---|---|---|---|---|---|---|
+| 1% | 3% | 2% | accurate | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 0 |
+| 1% | 3% | 2% | noisy | 13 (16.3%) | 33 (4.7%) | 16 (12.8%) | >40 (1.9%) | >40 (1.3%) | 0 |
+| 1% | 3% | 2% | biased | 27 (11.9%) | >40 (3.6%) | 34 (9.7%) | >40 (1.8%) | >40 (1.1%) | 0 |
+| 1% | 4% | 2% | accurate | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 0 |
+| 1% | 4% | 2% | noisy | 2 (90.5%) | 3 (65.4%) | 2 (89.3%) | 3 (53.7%) | 4 (48.6%) | 0 |
+| 1% | 4% | 2% | biased | 2 (88.0%) | 3 (53.6%) | 2 (85.8%) | 4 (41.0%) | 4 (36.5%) | 0 |
+| 1% | 6% | 2% | accurate | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 0 |
+| 1% | 6% | 2% | noisy | 2 (100.0%) | 2 (100.0%) | 2 (100.0%) | 2 (100.0%) | 2 (100.0%) | 0 |
+| 1% | 6% | 2% | biased | 2 (100.0%) | 2 (100.0%) | 2 (100.0%) | 2 (100.0%) | 2 (100.0%) | 0 |
+| 5% | 8% | 6% | accurate | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 1 (100.0%) | 0 |
+| 5% | 8% | 6% | noisy | 8 (15.3%) | 12 (6.3%) | 9 (12.9%) | 14 (3.1%) | 15 (2.4%) | 0 |
+| 5% | 8% | 6% | biased | 10 (13.6%) | 15 (6.2%) | 11 (11.5%) | 18 (3.5%) | 19 (2.7%) | 0 |
+
+- **False alerts.** With the rate held exactly at the tolerance between
+  rises, the rule before gave 0.20% to 0.35% of runs a false alert over 5
+  sequences; spending gave none. Forced restarts gave at most 0.15% (alpha
+  each) and 0.05% (spending). All are far below alpha: the method is
+  conservative, so the k x alpha risk is a bound, not what happens here.
+- **Clear rises cost nothing.** The accurate judge catches every rise in the
+  rise period in every sequence, and 1% to 6% takes 2 periods for every
+  judge and sequence.
+- **Rises at twice the tolerance with a weak judge slow down.** At 1% to 4%
+  the noisy judge caught 89.3% within 3 periods in sequence 1 (90.5%
+  before), 53.7% in sequence 2 and 48.6% in sequence 3 (65.4% before).
+- **A restart costs time even without spending.** A new sequence's first
+  period bets on the alerting frame. When the rate is back to normal, that
+  bet loses, and the rise must win the loss back. So sequence 2 is slower
+  than sequence 1 under both rules.
+- **Small rises with a weak judge, already slow, get slower:** 1% to 3% with
+  the noisy or biased judge is caught within 3 periods in under 2% of runs
+  in sequences 2 and 3.
+
+`tests/test_sequential.py::test_simulation_grid` (slow) also reruns these at
+500 repeats and checks every lifetime false-alert rate against alpha plus 2
+Monte Carlo standard errors.
+
 ## Regenerate
 
 ```sh
 uv run python scripts/sequential_sim.py --reps 2000 --seed 20261215 > out.md
+uv run python scripts/sequential_sim.py --reps 2000 --seed 20261215 --only-restarts
 uv run pytest -m slow
 ```

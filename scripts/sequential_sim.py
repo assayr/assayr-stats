@@ -7,6 +7,12 @@ per period with a fixed Neyman allocation (prior rates from Bayes' rule on the
 judge and the baseline rate, at least 10 per stratum). Labels within a stratum
 are a simple random sample, so harms are hypergeometric.
 
+Restarts: after an acknowledged alert a new sequence starts. Under the
+spending rule sequence k uses ``sequence_alpha(alpha, k)``; the rule used
+before (``alpha each``) gives every sequence the full alpha. The scenarios
+count false alerts over a monitor's whole life with repeated restarts, and
+detection delay for a rise in the first, second and third sequence.
+
 Usage:
     uv run python scripts/sequential_sim.py [--reps 2000] [--seed 20261215] > out.md
 """
@@ -22,7 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from assayr_stats.sequential import PeriodCounts, monitor
+from assayr_stats.sequential import PeriodCounts, monitor, sequence_alpha
 from assayr_stats.stratified import allocate
 
 N = 50_000
@@ -224,6 +230,292 @@ def rise_scenarios(reps: int, seed: int) -> list[Detection]:
     ]
 
 
+# ---------------------------------------------------------------- restarts
+
+RULES = ("spending", "alpha each")
+LIFETIME_RISE = 0.04
+CYCLES = 5
+STRETCH = 20
+
+
+def rule_alpha(rule: str, k: int) -> float:
+    """The alpha of sequence k: the schedule, or the full alpha each time."""
+    if rule == "spending":
+        return sequence_alpha(ALPHA, k)
+    if rule == "alpha each":
+        return ALPHA
+    raise ValueError(f"unknown rule {rule!r}")
+
+
+def first_crossing(log_wealth, threshold: float) -> int | None:
+    """Index of the first period whose log wealth reaches the threshold, or None."""
+    return next((t for t, w in enumerate(log_wealth) if w >= threshold), None)
+
+
+@dataclass(frozen=True)
+class Lifetime:
+    scenario: str
+    null: str
+    judge: str
+    rule: str
+    reps: int
+    false_runs: int  # runs with at least one false alert
+    sequences: tuple[int, ...]  # sequences started per run
+
+    @property
+    def rate(self) -> float:
+        return self.false_runs / self.reps
+
+
+def _null_period(null: str, judge: str, prior, tolerance: float, rng) -> PeriodCounts:
+    if null == "at":
+        return period(
+            tolerance, judge, prior, rng, exact_k=math.floor(tolerance * N + 1e-9)
+        )
+    return period(float(rng.uniform(0.25, 1.0)) * tolerance, judge, prior, rng)
+
+
+NULL_NAMES = {
+    "at": "exactly at the tolerance (2%)",
+    "varying": "varying in [0.5%, 2%]",
+}
+
+
+def lifetime_cycles(
+    null: str,
+    judge: str,
+    rule: str,
+    *,
+    tolerance: float = 0.02,
+    cycles: int = CYCLES,
+    stretch: int = STRETCH,
+    risen: float = LIFETIME_RISE,
+    horizon: int = 40,
+    reps: int = 2000,
+    seed: int = 20261215,
+) -> Lifetime:
+    """Repeated restarts after true alerts. Each sequence has ``stretch`` periods
+    with the rate at or below the tolerance, then a rise to ``risen`` until it
+    alerts; the alert is acknowledged and the next sequence starts, its first bet
+    set by the alerting frame. An alert during a null stretch is a false alert.
+    The run ends at the first false alert, after ``cycles`` sequences, or when a
+    rise is not caught within ``horizon`` periods."""
+    rng = np.random.default_rng(
+        [seed, zlib.crc32(f"cycles {null} {rule}".encode()), list(JUDGES).index(judge)]
+    )
+    prior = prior_rates(tolerance, judge)
+    false_runs, started = 0, []
+    for _ in range(reps):
+        previous, k, false = None, 0, False
+        while k < cycles:
+            k += 1
+            alpha = rule_alpha(rule, k)
+            ps = [
+                _null_period(null, judge, prior, tolerance, rng) for _ in range(stretch)
+            ]
+            res = monitor(
+                ps, tolerance, alpha, previous=previous, lower_bounds=False,
+                stop_at_alert=True,
+            )  # fmt: skip
+            if res.alert:
+                false = True
+                break
+            alert_at = None
+            while alert_at is None and len(ps) < stretch + horizon:
+                ps += [period(risen, judge, prior, rng) for _ in range(2)]
+                res = monitor(
+                    ps, tolerance, alpha, previous=previous, lower_bounds=False,
+                    stop_at_alert=True,
+                )  # fmt: skip
+                alert_at = res.alert_period
+            if alert_at is None:
+                break
+            previous = ps[alert_at]
+        false_runs += false
+        started.append(k)
+    return Lifetime("cycles", null, judge, rule, reps, false_runs, tuple(started))
+
+
+def lifetime_forced(
+    judge: str,
+    *,
+    tolerance: float = 0.02,
+    sequences: int = CYCLES,
+    stretch: int = STRETCH,
+    reps: int = 2000,
+    seed: int = 20261215,
+) -> list[Lifetime]:
+    """Restarts forced every ``stretch`` periods, alert or not, with the rate exactly
+    at the tolerance throughout. Each new sequence's first bet comes from the last
+    frame of the one before. The wealth path does not depend on alpha, so both rules
+    are read off the same frames."""
+    rng = np.random.default_rng(
+        [seed, zlib.crc32(b"forced"), list(JUDGES).index(judge)]
+    )
+    prior = prior_rates(tolerance, judge)
+    false = dict.fromkeys(RULES, 0)
+    for _ in range(reps):
+        previous, hit = None, dict.fromkeys(RULES, False)
+        for k in range(1, sequences + 1):
+            ps = [
+                _null_period("at", judge, prior, tolerance, rng) for _ in range(stretch)
+            ]
+            wealth = monitor(
+                ps, tolerance, ALPHA, previous=previous, lower_bounds=False
+            ).log_wealth
+            for rule in RULES:
+                threshold = math.log(1.0 / rule_alpha(rule, k))
+                hit[rule] |= first_crossing(wealth, threshold) is not None
+            previous = ps[-1]
+        for rule in RULES:
+            false[rule] += hit[rule]
+    return [
+        Lifetime("forced", "at", judge, rule, reps, false[rule], (sequences,) * reps)
+        for rule in RULES
+    ]
+
+
+@dataclass(frozen=True)
+class SequenceDelay:
+    base: float
+    risen: float
+    tolerance: float
+    judge: str
+    reps: int
+    horizon: int
+    # (rule, k) -> delays from the rise (rise period = 1); None if not within horizon
+    delays: dict
+    early: dict  # (rule, k) -> alerts before the rise
+
+    def median(self, key) -> str:
+        xs = self.delays[key]
+        caught = sorted(d for d in xs if d is not None)
+        if len(caught) < 0.5 * self.reps:
+            return f">{self.horizon}"
+        return (
+            f"{float(np.quantile(caught + [10**9] * (self.reps - len(caught)), 0.5)):g}"
+        )
+
+    def within(self, key, k: int) -> float:
+        return sum(d is not None and d <= k for d in self.delays[key]) / self.reps
+
+
+SEQUENCE_KEYS = (
+    ("alpha each", 1),
+    ("alpha each", 2),
+    *(("spending", k) for k in (1, 2, 3)),
+)
+
+
+def detection_by_sequence(
+    base: float,
+    risen: float,
+    tolerance: float,
+    judge: str,
+    *,
+    rise_at: int = 10,
+    horizon: int = 40,
+    reps: int = 2000,
+    seed: int = 20261215,
+) -> SequenceDelay:
+    """A rise at period ``rise_at`` of sequence 1, 2 or 3. Sequence 1 starts with no
+    bet; a later sequence's first bet comes from the frame that alerted in the one
+    before (drawn at the risen rate). Only the alert threshold differs between
+    sequences 2 and 3, so they share frames; "alpha each" gives sequences 2 and 3
+    the same threshold."""
+    rng = np.random.default_rng(
+        [seed, zlib.crc32(b"by sequence"), round(risen * 1e4), round(base * 1e4),
+         list(JUDGES).index(judge)]
+    )  # fmt: skip
+    prior = prior_rates(base, judge)
+    delays = {key: [] for key in SEQUENCE_KEYS}
+    early = dict.fromkeys(SEQUENCE_KEYS, 0)
+    for _ in range(reps):
+        alerting = period(risen, judge, prior, rng)
+        ps = [
+            period(base if t < rise_at else risen, judge, prior, rng)
+            for t in range(rise_at + horizon)
+        ]
+        paths = {
+            1: monitor(ps, tolerance, ALPHA, lower_bounds=False).log_wealth,
+            2: monitor(
+                ps, tolerance, ALPHA, previous=alerting, lower_bounds=False
+            ).log_wealth,
+        }
+        for rule, k in SEQUENCE_KEYS:
+            t = first_crossing(paths[min(k, 2)], math.log(1.0 / rule_alpha(rule, k)))
+            if t is not None and t < rise_at:
+                early[(rule, k)] += 1
+                delays[(rule, k)].append(None)
+            else:
+                delays[(rule, k)].append(None if t is None else t - rise_at + 1)
+    return SequenceDelay(base, risen, tolerance, judge, reps, horizon, delays, early)
+
+
+def restart_scenarios(reps: int, seed: int):
+    lifetimes = []
+    for judge in JUDGES:
+        for null in NULL_NAMES:
+            for rule in RULES:
+                lifetimes.append(
+                    lifetime_cycles(null, judge, rule, reps=reps, seed=seed)
+                )
+        lifetimes += lifetime_forced(judge, reps=reps, seed=seed)
+    delays = [
+        detection_by_sequence(b, r, tol, judge, reps=reps, seed=seed)
+        for b, r, tol in RISES
+        for judge in JUDGES
+    ]
+    return lifetimes, delays
+
+
+def restart_report(lifetimes: list[Lifetime], delays: list[SequenceDelay]) -> str:
+    th = {k: math.log(1.0 / sequence_alpha(ALPHA, k)) for k in (1, 2, 3)}
+    a1, a2, a3 = (sequence_alpha(ALPHA, k) for k in (1, 2, 3))
+    lines = [
+        "\n## Restarts: false alerts over the whole life of a monitor\n",
+        "Spending: sequence k gets alpha 6 / (pi^2 k^2): "
+        f"{a1:.4f}, {a2:.4f}, {a3:.4f} for k = 1, 2, 3 "
+        f"(log thresholds {th[1]:.2f}, {th[2]:.2f}, {th[3]:.2f}). Alpha each: {ALPHA} "
+        f"in every sequence (log threshold {math.log(1 / ALPHA):.2f}).\n",
+        f"Cycles: up to {CYCLES} sequences; each has {STRETCH} periods at or below the "
+        f"tolerance, then a rise to {100 * LIFETIME_RISE:g}% until it alerts; the next "
+        "sequence's first bet comes from the alerting frame. Forced: "
+        f"{CYCLES} sequences of {STRETCH} periods exactly at the tolerance, restarted "
+        "whether or not they alert. A false alert is any alert while the rate is at or "
+        "below the tolerance.\n",
+        "| scenario | null periods | judge | rule | runs with any false alert "
+        "| alpha + 2 MC s.e. | mean sequences started |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for f in lifetimes:
+        lines.append(
+            f"| {f.scenario} | {NULL_NAMES[f.null]} | {f.judge} | {f.rule} "
+            f"| {100 * f.rate:.2f}% ({f.false_runs}/{f.reps}) "
+            f"| {100 * (ALPHA + mc_band(f.reps)):.2f}% "
+            f"| {statistics.mean(f.sequences):.2f} |"
+        )
+    lines += [
+        "\n## Restarts: detection delay by sequence\n",
+        "Rise at period 10 of the sequence, counted from the rise period. Each cell: "
+        "median periods (share caught within 3 periods). Alpha each gives sequences 2 "
+        "and 3 the same threshold.\n",
+        "| base | risen | tolerance | judge | alpha each, seq 1 | alpha each, seq 2+ "
+        "| spending, seq 1 | spending, seq 2 | spending, seq 3 "
+        "| alerts before the rise |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for d in delays:
+        cells = " | ".join(
+            f"{d.median(key)} ({100 * d.within(key, 3):.1f}%)" for key in SEQUENCE_KEYS
+        )
+        lines.append(
+            f"| {100 * d.base:g}% | {100 * d.risen:g}% | {100 * d.tolerance:g}% "
+            f"| {d.judge} | {cells} | {max(d.early.values())} |"
+        )
+    return "\n".join(lines)
+
+
 def report(
     nulls: list[FalseAlarm], rises: list[Detection], reps: int, seed: int
 ) -> str:
@@ -262,15 +554,18 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=20261215)
+    ap.add_argument("--only-restarts", action="store_true")
     args = ap.parse_args()
-    print(
-        report(
-            null_scenarios(args.reps, args.seed),
-            rise_scenarios(args.reps, args.seed),
-            args.reps,
-            args.seed,
+    if not args.only_restarts:
+        print(
+            report(
+                null_scenarios(args.reps, args.seed),
+                rise_scenarios(args.reps, args.seed),
+                args.reps,
+                args.seed,
+            )
         )
-    )
+    print(restart_report(*restart_scenarios(args.reps, args.seed)))
 
 
 if __name__ == "__main__":

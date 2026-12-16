@@ -375,6 +375,36 @@ def _sim_module():
     return mod
 
 
+def test_restart_simulation_helpers() -> None:
+    sim = _sim_module()
+    assert sim.rule_alpha("alpha each", 3) == sim.ALPHA
+    assert sim.rule_alpha("spending", 2) == pytest.approx(sequence_alpha(sim.ALPHA, 2))
+    with pytest.raises(ValueError):
+        sim.rule_alpha("other", 1)
+    assert sim.first_crossing([0.0, 1.0, 3.5, 2.0], 3.0) == 2
+    assert sim.first_crossing([0.0, 1.0], 3.0) is None
+
+
+def test_restart_simulation_runs_small() -> None:
+    sim = _sim_module()
+    cyc = sim.lifetime_cycles("at", "accurate", "spending", cycles=2, stretch=3, reps=3)
+    assert cyc.false_runs == 0 and set(cyc.sequences) <= {1, 2}
+    forced = sim.lifetime_forced("noisy", sequences=2, stretch=3, reps=3)
+    assert [f.rule for f in forced] == list(sim.RULES)
+    assert all(f.false_runs == 0 for f in forced)
+    d = sim.detection_by_sequence(0.01, 0.06, 0.02, "accurate", horizon=5, reps=3)
+    for key in sim.SEQUENCE_KEYS:
+        assert len(d.delays[key]) == 3 and d.early[key] == 0
+    # A higher threshold can never alert sooner on the same frames.
+    for k in (1, 2):
+        for a, b in zip(
+            d.delays[("alpha each", k)], d.delays[("spending", k)], strict=True
+        ):
+            assert b is None or (a is not None and a <= b)
+    text = sim.restart_report([cyc, *forced], [d])
+    assert "whole life of a monitor" in text and "detection delay by sequence" in text
+
+
 # Rises not detected within 10 periods in at least 95% of runs (pinned, so a
 # change in which cases are slow breaks the build). See sequential.md.
 SLOW_RISES = {
@@ -397,3 +427,10 @@ def test_simulation_grid() -> None:
         if d.share_within(10) < 0.95:
             slow.add((d.base, d.risen, d.judge))
     assert slow == SLOW_RISES
+    lifetimes, by_sequence = sim.restart_scenarios(reps, 20261215)
+    for f in lifetimes:
+        assert f.rate <= sim.ALPHA + sim.mc_band(reps), f
+    for d in by_sequence:
+        assert max(d.early.values()) <= reps * (sim.ALPHA + sim.mc_band(reps)), d
+        if d.judge == "accurate" and d.risen >= 2 * d.tolerance:
+            assert all(d.median(key) == "1" for key in sim.SEQUENCE_KEYS), d
