@@ -75,6 +75,8 @@ def test_wheel_problems() -> None:
 
 def test_sdist_problems() -> None:
     assert cd.sdist_problems(GOOD_SDIST, V) == []
+    assert cd.sdist_problems([*GOOD_SDIST, f"{TOP}/pyproject.toml.orig"], V) == []
+    assert cd.sdist_problems([*GOOD_SDIST, f"{TOP}/src/pyproject.toml.orig"], V)
     for extra in ("tests/test_x.py", "docs/a.md", "uv.lock", ".env", "src/other.py"):
         name = f"{TOP}/{extra}"
         assert cd.sdist_problems([*GOOD_SDIST, name], V) == [f"sdist holds {name}"]

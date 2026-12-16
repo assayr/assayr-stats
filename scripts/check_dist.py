@@ -1,7 +1,8 @@
 """Check a built wheel and sdist before they are published.
 
 Both must hold only the library: the package source under ``assayr_stats/``,
-its metadata, README, LICENSE and pyproject.toml. Tests, scripts, docs,
+its metadata, README, LICENSE and pyproject.toml (and in the sdist
+pyproject.toml.orig, which newer uv_build versions add). Tests, scripts, docs,
 lock files and anything else fail the check. The release tag must match the
 version in pyproject.toml and in the built metadata.
 
@@ -59,6 +60,9 @@ def sdist_problems(names: list[str], version: str) -> list[str]:
     top = f"{PACKAGE}-{version}"
     allowed = {f"{top}/{f}" for f in ("PKG-INFO", "LICENSE", "README.md")}
     allowed |= {f"{top}/pyproject.toml", top, f"{top}/src", f"{top}/src/{PACKAGE}"}
+    # Newer uv_build normalises pyproject.toml in the sdist and keeps the
+    # project's own file beside it as pyproject.toml.orig.
+    allowed.add(f"{top}/pyproject.toml.orig")
     bad = []
     for name in names:
         name = name.rstrip("/")
