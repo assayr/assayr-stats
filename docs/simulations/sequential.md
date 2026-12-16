@@ -96,7 +96,9 @@ Humans label n = 400 per period with a fixed Neyman allocation: prior rates
 from Bayes' rule on the judge and the baseline rate, and at least 10 per
 stratum. The two-phase adaptive design is simulated in the private assayr
 repository. alpha = 0.05, 2,000 repeats per row, seed 20261215. Run time was
-5.6 minutes on one core (2026-12-15).
+5.6 minutes on one core (2026-12-15). The detection-delay table was
+regenerated on 2026-12-16 after a fix (see the correction below); its rise
+scenarios took 3.4 minutes.
 
 ### False alarms over 100 periods, true rate never above the tolerance
 
@@ -122,14 +124,16 @@ the true one.
 The rate rises at period 10. The delay is counted from the rise period: an
 alert in the rise period itself is a delay of 1. Reviews are the labels taken
 from the rise period up to and including the alerting period. A run with no
-alert within 40 periods of the rise counts as not detected within 5 or 10
-periods.
+alert within 40 periods of the rise counts as slower than 40 periods in every
+column: in the shares within 5 and 10 periods, and in the median and 90th
+percentile of periods and reviews. ">40" means the quantile falls on such a
+run.
 
 | base | risen | tolerance | judge | alerts before the rise | median periods | 90th pct periods | within 5 | within 10 | median reviews |
 |---|---|---|---|---|---|---|---|---|---|
 | 1% | 3% | 2% | accurate | 0 | 1 | 2 | 100.0% | 100.0% | 400 |
-| 1% | 3% | 2% | noisy | 0 | 7 | >40 | 26.6% | 43.5% | 2800 |
-| 1% | 3% | 2% | biased | 0 | 7 | >40 | 22.4% | 35.9% | 2800 |
+| 1% | 3% | 2% | noisy | 0 | 14 | >40 | 26.6% | 43.5% | 5600 |
+| 1% | 3% | 2% | biased | 0 | 24 | >40 | 22.4% | 35.9% | 9600 |
 | 1% | 4% | 2% | accurate | 0 | 1 | 1 | 100.0% | 100.0% | 400 |
 | 1% | 4% | 2% | noisy | 0 | 2 | 3 | 99.4% | 100.0% | 800 |
 | 1% | 4% | 2% | biased | 0 | 2 | 4 | 99.1% | 100.0% | 800 |
@@ -137,8 +141,8 @@ periods.
 | 1% | 6% | 2% | noisy | 0 | 2 | 2 | 100.0% | 100.0% | 800 |
 | 1% | 6% | 2% | biased | 0 | 2 | 2 | 100.0% | 100.0% | 800 |
 | 5% | 8% | 6% | accurate | 0 | 1 | 1 | 100.0% | 100.0% | 400 |
-| 5% | 8% | 6% | noisy | 0 | 8 | 21 | 34.9% | 64.1% | 3200 |
-| 5% | 8% | 6% | biased | 0 | 9 | 27 | 27.5% | 50.6% | 3600 |
+| 5% | 8% | 6% | noisy | 0 | 8 | 24 | 34.9% | 64.1% | 3200 |
+| 5% | 8% | 6% | biased | 0 | 10 | 40 | 27.5% | 50.6% | 4000 |
 
 - **The first period after a rise usually adds little evidence.** Its bet is
   set from the period before, which was below the tolerance, so it bets
@@ -153,9 +157,31 @@ periods.
   share moves too little for this.
 - **Small rises with a poor judge are slow.** A rise from 1% to 3% against a
   2% tolerance, or from 5% to 8% against 6%, with the noisy or biased judge
-  takes a median of 7 to 9 periods. 1% to 3% often takes more than 40. At
-  400 reviews a period these rises are hard to tell from the tolerance. More
-  reviews per period, or a better judge, shorten the delay.
+  takes a median of 8 to 24 periods: 8 (noisy) and 10 (biased) for 5% to
+  8%, 14 and 24 for 1% to 3%. For 1% to 3% the 90th percentile is beyond
+  40 periods. At 400 reviews a period these rises are hard to
+  tell from the tolerance. More reviews per period, or a better judge,
+  shorten the delay.
+
+**Correction (2026-12-16).** Until this date the medians and 90th
+percentiles in the table above, of periods and of reviews, were taken over
+the runs that alerted within 40 periods only. Runs not caught were left
+out, so the slow rises looked faster than they are. They now count as
+slower than 40 periods (`delay_quantile` in `scripts/sequential_sim.py`;
+`tests/test_sequential.py::test_delay_quantiles_count_missed_runs_as_beyond_the_horizon`
+fails on the old rule). Same runs and seed; the shares within 5 and 10
+periods were already right and did not change. Figures that changed:
+
+| rise | judge | median periods | 90th pct periods | median reviews |
+|---|---|---|---|---|
+| 1% to 3% | noisy | 7 → 14 | >40 (same) | 2800 → 5600 |
+| 1% to 3% | biased | 7 → 24 | >40 (same) | 2800 → 9600 |
+| 5% to 8% | noisy | 8 (same) | 21 → 24 | 3200 (same) |
+| 5% to 8% | biased | 9 → 10 | 27 → 40 | 3600 → 4000 |
+
+The sentence on small rises said "a median of 7 to 9 periods"; it now says
+8 to 24. No other row changed. The restart table below already counted
+missed runs this way and is unchanged.
 
 ### Pinned cases
 
@@ -206,8 +232,7 @@ false alert is any alert while the rate is at or below the tolerance.
 counted from the rise period. A later sequence's first bet comes from the
 frame that alerted before it, drawn at the risen rate. Each cell: median
 periods (share caught within 3 periods). Runs not caught within 40 periods
-count as slower than 40 in the median here. The table above it takes the
-median over caught runs only, so its medians for the slow rises are lower.
+count as slower than 40 in the median, as in the table above.
 
 | base | risen | tolerance | judge | alpha each, seq 1 | alpha each, seq 2+ | spending, seq 1 | spending, seq 2 | spending, seq 3 | alerts before the rise |
 |---|---|---|---|---|---|---|---|---|---|

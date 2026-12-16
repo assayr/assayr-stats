@@ -112,6 +112,22 @@ def false_alarms(
     return FalseAlarm(name, judge, tolerance, periods, reps, alarms)
 
 
+def delay_quantile(caught, q: float, reps: int) -> float | None:
+    """The q-quantile of a delay over all ``reps`` runs, with the runs not caught
+    (``reps - len(caught)``) counted as slower than every caught run.
+
+    Linear interpolation, as ``np.quantile``. Returns None when the quantile
+    reaches a run that was not caught: it is then beyond the horizon."""
+    xs = sorted(caught)
+    if not 0 <= len(xs) <= reps or reps < 1:
+        raise ValueError("need 0 <= caught runs <= reps and reps >= 1")
+    pos = q * (reps - 1)
+    lo, hi = math.floor(pos), math.ceil(pos)
+    if hi >= len(xs):
+        return None
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
+
+
 @dataclass(frozen=True)
 class Detection:
     base: float
@@ -120,19 +136,20 @@ class Detection:
     judge: str
     reps: int
     early_alarms: int
-    delays: tuple[
-        int, ...
-    ]  # periods from the rise (rise period counts as 1); missed runs absent
+    # Periods from the rise (rise period counts as 1) and reviews from the rise,
+    # for caught runs only. Runs not caught within the horizon (or alerting before
+    # the rise) are absent, and count as beyond the horizon in every quantile.
+    delays: tuple[int, ...]
     reviews: tuple[int, ...]
     horizon: int
 
     def share_within(self, k: int) -> float:
         return sum(d <= k for d in self.delays) / self.reps
 
-    def pct(self, q: float, xs) -> str:
-        if len(xs) < self.reps * q:
-            return f">{self.horizon}"
-        return f"{float(np.quantile(xs, q)):.0f}"
+    def pct(self, q: float, xs, beyond: str = "") -> str:
+        """q-quantile over all runs, or ">horizon" if it falls on a missed run."""
+        v = delay_quantile(xs, q, self.reps)
+        return f">{self.horizon}{beyond}" if v is None else f"{v:.0f}"
 
 
 def detection(
@@ -388,13 +405,9 @@ class SequenceDelay:
     early: dict  # (rule, k) -> alerts before the rise
 
     def median(self, key) -> str:
-        xs = self.delays[key]
-        caught = sorted(d for d in xs if d is not None)
-        if len(caught) < 0.5 * self.reps:
-            return f">{self.horizon}"
-        return (
-            f"{float(np.quantile(caught + [10**9] * (self.reps - len(caught)), 0.5)):g}"
-        )
+        caught = [d for d in self.delays[key] if d is not None]
+        v = delay_quantile(caught, 0.5, self.reps)
+        return f">{self.horizon}" if v is None else f"{v:g}"
 
     def within(self, key, k: int) -> float:
         return sum(d is not None and d <= k for d in self.delays[key]) / self.reps
@@ -545,7 +558,7 @@ def report(
             f"| {d.judge} "
             f"| {d.early_alarms} | {d.pct(0.5, d.delays)} | {d.pct(0.9, d.delays)} "
             f"| {100 * d.share_within(5):.1f}% | {100 * d.share_within(10):.1f}% "
-            f"| {round(statistics.median(d.reviews)) if d.reviews else '-'} |"
+            f"| {d.pct(0.5, d.reviews, ' periods')} |"
         )
     return "\n".join(lines)
 

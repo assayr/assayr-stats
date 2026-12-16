@@ -385,6 +385,43 @@ def test_restart_simulation_helpers() -> None:
     assert sim.first_crossing([0.0, 1.0], 3.0) is None
 
 
+def test_delay_quantiles_count_missed_runs_as_beyond_the_horizon() -> None:
+    sim = _sim_module()
+    # 10 runs, 7 caught at 1..7 periods, 3 not caught within 40. Over all runs the
+    # median sits between the 5th and 6th fastest (5.5); over caught runs only it
+    # would be 4, which is the old, too-fast figure.
+    d = sim.Detection(
+        0.01, 0.03, 0.02, "noisy", reps=10, early_alarms=0,
+        delays=(1, 2, 3, 4, 5, 6, 7), reviews=(400, 800, 1200, 1600, 2000, 2400, 2800),
+        horizon=40,
+    )  # fmt: skip
+    assert sim.delay_quantile(d.delays, 0.5, d.reps) == pytest.approx(5.5)
+    assert d.pct(0.5, d.delays) == "6"  # 5.5 rounds to even
+    assert d.pct(0.9, d.delays) == ">40"
+    assert d.pct(0.5, d.reviews, " periods") == "2200"
+    assert d.pct(0.9, d.reviews, " periods") == ">40 periods"
+    # Agrees with np.quantile on all runs whenever the quantile is a caught run.
+    rng = np.random.default_rng(3)
+    for _ in range(200):
+        reps = int(rng.integers(1, 40))
+        size = int(rng.integers(0, reps + 1))
+        caught = sorted(int(x) for x in rng.integers(1, 41, size))
+        padded = caught + [10**9] * (reps - len(caught))
+        for q in (0.1, 0.5, 0.9):
+            v = sim.delay_quantile(caught, q, reps)
+            exact = float(np.quantile(padded, q))
+            assert (v is None) == (exact > 40)
+            assert v is None or v == pytest.approx(exact)
+    with pytest.raises(ValueError):
+        sim.delay_quantile([1, 2, 3], 0.5, 2)
+    # The by-sequence table uses the same rule.
+    s = sim.SequenceDelay(
+        0.01, 0.03, 0.02, "noisy", 10, 40,
+        {("spending", 1): [*range(1, 8), None, None, None]}, {("spending", 1): 0},
+    )  # fmt: skip
+    assert s.median(("spending", 1)) == "5.5"
+
+
 def test_restart_simulation_runs_small() -> None:
     sim = _sim_module()
     cyc = sim.lifetime_cycles("at", "accurate", "spending", cycles=2, stretch=3, reps=3)
