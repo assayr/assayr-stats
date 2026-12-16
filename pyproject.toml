@@ -1,7 +1,7 @@
 [project]
 name = "assayr-stats"
-version = "0.1.0"
-description = "Estimators, a stratified sampler and a sample-size planner for measuring harmful AI decision rates with valid confidence intervals."
+version = "0.2.0"
+description = "Estimators, a stratified sampler and an anytime-valid monitor for measuring harmful AI decision rates with valid confidence intervals."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -10,6 +10,35 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = []
+keywords = [
+    "confidence interval",
+    "stratified sampling",
+    "wilson interval",
+    "e-process",
+    "anytime-valid",
+    "ai audit",
+    "harm rate",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/assayr/assayr-stats"
+Source = "https://github.com/assayr/assayr-stats"
+Issues = "https://github.com/assayr/assayr-stats/issues"
+Changelog = "https://github.com/assayr/assayr-stats/blob/main/CHANGELOG.md"
+Simulations = "https://github.com/assayr/assayr-stats/tree/main/docs/simulations"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12.0"]
