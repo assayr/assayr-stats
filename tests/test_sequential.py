@@ -12,12 +12,15 @@ import numpy as np
 import pytest
 
 from assayr_stats.sequential import (
+    FIRST_BET_FULL,
+    FIRST_BET_HALF_MIX,
     MonitorResult,
     PeriodCounts,
     alternative,
     alternative_rate,
     betabinom_logpmf,
     check_settings,
+    half_mix_log_evalue,
     harm_budget,
     hypergeom_logpmf,
     lifetime_false_alert_bound,
@@ -227,6 +230,101 @@ def test_previous_period_sets_the_first_bet() -> None:
     res = monitor([_high()], 0.02, previous=_high())
     assert res.bets == (True,) and res.alert_period == 0
     assert isinstance(res, MonitorResult)
+
+
+def _expected_first_evalue(sizes, ks, ns, previous, m, first_bet) -> float:
+    """E[first period's e-value] from ``monitor`` itself, summed over every sample."""
+    total = 0.0
+    for hs in itertools.product(*(range(n + 1) for n in ns)):
+        logp = sum(
+            hypergeom_logpmf(h, big, k, n)
+            for h, big, k, n in zip(hs, sizes, ks, ns, strict=True)
+        )
+        if logp == -math.inf:
+            continue
+        res = monitor(
+            [PeriodCounts(sizes, ns, hs)], m, previous=previous, first_bet=first_bet,
+            lower_bounds=False,
+        )  # fmt: skip
+        assert res.bets == (True,)
+        total += math.exp(logp + res.log_evalues[0])
+    return total
+
+
+# Alerting frames whose labels imply a rate far above 0.25, so period 0 bets.
+ALERTING = [
+    PeriodCounts((18, 7), (6, 4), (3, 4)),
+    PeriodCounts((18, 7), (6, 4), (6, 2)),
+    PeriodCounts((18, 7), (6, 0), (5, 0)),  # an empty stratum: pooled rate
+]
+
+
+@pytest.mark.parametrize("previous", ALERTING)
+def test_half_mix_first_evalue_is_valid_at_the_boundary_and_inside_the_null(
+    previous,
+) -> None:
+    sizes, ns, m = (18, 7), (6, 4), 0.25  # budget floor(0.25 * 25) = 6
+    budget = harm_budget(m, sum(sizes))
+    boundary = 0
+    for k0 in range(sizes[0] + 1):
+        for k1 in range(sizes[1] + 1):
+            if k0 + k1 > budget:
+                continue
+            boundary += k0 + k1 == budget
+            ks = (k0, k1)
+            mixed = _expected_first_evalue(sizes, ks, ns, previous, m, "half_mix")
+            full = _expected_first_evalue(sizes, ks, ns, previous, m, "full")
+            assert mixed <= 1 + 1e-12, ks
+            assert mixed == pytest.approx(0.5 * full + 0.5, abs=1e-12)
+    assert boundary == 7  # every split of the boundary count was checked
+
+
+def test_half_mix_first_evalue_keeps_power_outside_the_null() -> None:
+    sizes, ns, m = (18, 7), (6, 4), 0.25
+    mixed = _expected_first_evalue(sizes, (12, 6), ns, ALERTING[0], m, "half_mix")
+    assert mixed > 1.2
+
+
+def test_half_mix_log_evalue() -> None:
+    assert half_mix_log_evalue(0.0) == pytest.approx(0.0)
+    assert half_mix_log_evalue(math.log(3)) == pytest.approx(math.log(2))
+    assert half_mix_log_evalue(-math.inf) == pytest.approx(-math.log(2))
+    assert half_mix_log_evalue(math.inf) == math.inf
+    assert half_mix_log_evalue(700.0) == pytest.approx(700.0 - math.log(2))
+    assert half_mix_log_evalue(-2.0, weight=1.0) == -2.0
+    for le in (-50.0, -1.0, 0.5, 10.0):
+        assert -math.log(2) <= half_mix_log_evalue(le) <= max(le, 0.0)
+        assert half_mix_log_evalue(le) >= le - math.log(2)
+    with pytest.raises(ValueError):
+        half_mix_log_evalue(0.0, weight=0.0)
+
+
+def test_half_mix_changes_only_the_first_period_after_previous() -> None:
+    periods = [_quiet(t) for t in range(3)] + [_high() for _ in range(3)]
+    full = monitor(periods, 0.02, previous=_high())
+    mixed = monitor(periods, 0.02, previous=_high(), first_bet=FIRST_BET_HALF_MIX)
+    assert full.first_bet == FIRST_BET_FULL and mixed.first_bet == FIRST_BET_HALF_MIX
+    assert full.bets == mixed.bets and full.bets[0]
+    # The rate is back to normal: the full bet loses, the mix loses at most log 2.
+    assert full.log_evalues[0] < -math.log(2) < mixed.log_evalues[0] < 0
+    assert mixed.log_evalues[0] == pytest.approx(
+        half_mix_log_evalue(full.log_evalues[0])
+    )
+    assert full.log_evalues[1:] == mixed.log_evalues[1:]
+    assert mixed.alert_period is not None
+    assert full.alert_period is None or mixed.alert_period <= full.alert_period
+    # The lower bound uses the mixed e-value at every m, and stays monotone.
+    assert all(b2 >= b1 for b1, b2 in itertools.pairwise(mixed.lower_bounds))
+    assert mixed.lower_bounds[mixed.alert_period] >= 0.02
+    # No previous period: period 0 bets nothing under either rule.
+    a = monitor(periods, 0.02, first_bet=FIRST_BET_HALF_MIX)
+    assert a.log_evalues == monitor(periods, 0.02).log_evalues
+    # A rate that stays high: the mix still wins on the first period.
+    high = monitor([_high()], 0.02, previous=_high(), first_bet=FIRST_BET_HALF_MIX)
+    high_full = monitor([_high()], 0.02, previous=_high())
+    assert high.log_evalues[0] >= high_full.log_evalues[0] - math.log(2) > 0
+    with pytest.raises(ValueError):
+        monitor(periods, 0.02, first_bet="other")
 
 
 def test_monitor_refuses_bad_settings() -> None:

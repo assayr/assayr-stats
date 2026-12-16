@@ -68,6 +68,20 @@ union bound the chance of any false alert over the monitor's whole life is
 at most alpha. `lifetime_false_alert_bound` gives the bound when earlier
 sequences ran at other alphas.
 
+**A restarted sequence's first bet** (added 2026-12-16). A new sequence may
+take its first bet from the period before it, typically the frame that
+alerted (`previous`). `monitor(..., first_bet="full")`, the default and the
+rule used so far, uses that period's e-value E. When the rate has gone back
+to normal the bet loses, and the new sequence starts in debt.
+`first_bet="half_mix"` uses `E' = 1/2 E + 1/2` for that one period: half the
+wealth on the bet, half kept. Under the null `E[E'] <= 1/2 E[E] + 1/2 <= 1`,
+so `E'` is an e-value, and it falls as m grows, so the lower bound still
+holds. It loses at most `log 2`, and gains at least `log E - log 2`. Every
+later period is unchanged. The rule must be fixed before the first period's
+labels exist. `tests/test_sequential.py` checks `E[E'] <= 1` by exact
+enumeration over small populations, at every split of the boundary count
+and inside the null.
+
 **What an alert means.** At least one period since monitoring started had a
 harm rate above the tolerance. `L_t` means that no rate up to `L_t` can have
 held as a ceiling in every period; at least one period was above it. Neither
@@ -230,7 +244,9 @@ false alert is any alert while the rate is at or below the tolerance.
 
 **Detection delay by sequence.** The rise is at period 10 of the sequence,
 counted from the rise period. A later sequence's first bet comes from the
-frame that alerted before it, drawn at the risen rate. Each cell: median
+frame that alerted before it, drawn at the risen rate, with
+`first_bet="full"`; the private assayr repository simulates the half mix on
+its two-phase design. Each cell: median
 periods (share caught within 3 periods). Runs not caught within 40 periods
 count as slower than 40 in the median, as in the table above.
 

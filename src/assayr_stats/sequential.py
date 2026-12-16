@@ -56,6 +56,18 @@ sequence k (k = 1, 2, ...) gets ``alpha_k = alpha 6 / (pi^2 k^2)``. These sum to
 alpha (``sum 1/k^2 = pi^2 / 6``), so by the union bound the chance of any
 false alert over the whole life of a monitor is at most alpha.
 
+**A restarted sequence's first bet.** The period before a new sequence (for
+example the frame that raised the alert) may set its first bet
+(``previous``). With ``first_bet="full"`` the first period's e-value is the
+usual ``E``. If the rate has gone back to normal, that bet loses and the new
+sequence starts in debt. With ``first_bet="half_mix"`` the first period uses
+``E' = 1/2 E + 1/2``: half the wealth on the bet, half kept aside. Since
+``E[E] <= 1`` under the null, ``E[E'] <= 1``, so ``E'`` is an e-value; it
+also falls as m grows, so the lower bound still holds. Its loss is at most
+``log 2``, and when the rate stays high it keeps most of the gain
+(``log E' >= log E - log 2``). The rule must be fixed before the first
+period's labels exist. Every later period is unchanged.
+
 See ``docs/simulations/sequential.md`` for false-alarm rates and detection
 delays.
 """
@@ -70,6 +82,11 @@ from dataclasses import dataclass
 DEFAULT_PRIOR_CAP = 30.0
 DEFAULT_GRID_STEP = 0.0005
 _EPS = 1e-9
+
+FIRST_BET_FULL = "full"
+FIRST_BET_HALF_MIX = "half_mix"
+FIRST_BETS = (FIRST_BET_FULL, FIRST_BET_HALF_MIX)
+HALF_MIX_WEIGHT = 0.5
 
 
 def _lchoose(n: int, k: int) -> float:
@@ -294,14 +311,33 @@ def period_log_evalue(
     return math.inf if den == -math.inf else num - den
 
 
+def half_mix_log_evalue(log_e: float, weight: float = HALF_MIX_WEIGHT) -> float:
+    """``log(weight E + (1 - weight))`` for ``log_e = log E``.
+
+    An average of the e-value E and the constant 1, so an e-value whenever E is.
+    Never below ``log(1 - weight)`` and never above ``max(log E, 0)``.
+    """
+    if not 0.0 < weight <= 1.0:
+        raise ValueError(f"weight must be in (0, 1], got {weight}")
+    if log_e == math.inf:
+        return math.inf
+    if weight == 1.0:
+        return log_e
+    a, b = math.log(weight) + log_e, math.log1p(-weight)
+    hi = max(a, b)
+    return hi + math.log1p(math.exp(min(a, b) - hi))
+
+
 @dataclass(frozen=True)
 class MonitorResult:
     """The e-process over the periods given, at the tolerance.
 
-    ``log_evalues[t]`` and ``log_wealth[t]`` are at m = tolerance; ``bets[t]``
-    says whether period t bet. ``lower_bounds[t]`` is the running-max lower
-    bound (None if not computed). ``alert_period`` is the first period index
-    where the wealth reached ``1 / alpha``.
+    ``log_evalues[t]`` and ``log_wealth[t]`` are at m = tolerance (for period 0
+    after ``previous`` under ``half_mix``, the mixed e-value); ``bets[t]`` says
+    whether period t bet. ``first_bet`` is the rule used for period 0.
+    ``lower_bounds[t]`` is the running-max lower bound (None if not computed).
+    ``alert_period`` is the first period index where the wealth reached
+    ``1 / alpha``.
     """
 
     tolerance: float
@@ -313,6 +349,7 @@ class MonitorResult:
     bets: tuple[bool, ...]
     lower_bounds: tuple[float, ...] | None
     alert_period: int | None
+    first_bet: str = FIRST_BET_FULL
 
     @property
     def threshold(self) -> float:
@@ -403,15 +440,29 @@ def monitor(
     grid_step: float = DEFAULT_GRID_STEP,
     lower_bounds: bool = True,
     stop_at_alert: bool = False,
+    first_bet: str = FIRST_BET_FULL,
 ) -> MonitorResult:
     """Run the e-process over ``periods`` in order.
 
     ``previous`` is the period before the first one, if any (for example the
     period that raised an earlier alert); it sets the first period's bet. Each
-    period's bet comes from the period before it. ``stop_at_alert`` stops
-    computing after the alert (for simulations).
+    period's bet comes from the period before it. ``first_bet`` is the rule for
+    that first bet: ``"full"`` uses its e-value E, ``"half_mix"`` uses
+    ``1/2 E + 1/2`` (see the module notes). It changes nothing when
+    ``previous`` is None, since period 0 then bets nothing. ``stop_at_alert``
+    stops computing after the alert (for simulations).
     """
     check_settings(tolerance, alpha, grid_step)
+    if first_bet not in FIRST_BETS:
+        raise ValueError(f"first_bet must be one of {FIRST_BETS}, got {first_bet!r}")
+    mix_first = previous is not None and first_bet == FIRST_BET_HALF_MIX
+
+    def log_evalue(i: int, m: float) -> float:
+        e = period_log_evalue(periods[i], plans[i], m)
+        if i == 0 and mix_first and plans[0] is not None:
+            return half_mix_log_evalue(e)
+        return e
+
     threshold = math.log(1.0 / alpha)
     plans: list[tuple[tuple[float, float], ...] | None] = []
     prev = previous
@@ -426,8 +477,8 @@ def monitor(
     log_w: list[float] = []
     total = 0.0
     alert_at = None
-    for t, (p, params) in enumerate(zip(periods, plans, strict=True)):
-        e = period_log_evalue(p, params, tolerance)
+    for t in range(len(periods)):
+        e = log_evalue(t, tolerance)
         total += e
         log_e.append(e)
         log_w.append(total)
@@ -446,7 +497,7 @@ def monitor(
             for i in range(t + 1):
                 key = (i, k)
                 if key not in cache:
-                    cache[key] = period_log_evalue(periods[i], plans[i], m)
+                    cache[key] = log_evalue(i, m)
                 acc += cache[key]
             return acc
 
@@ -476,4 +527,5 @@ def monitor(
         bets=tuple(p is not None for p in plans[: len(log_e)]),
         lower_bounds=bounds,
         alert_period=alert_at,
+        first_bet=first_bet,
     )
