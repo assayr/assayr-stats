@@ -47,6 +47,15 @@ far had a harm rate above ``L_t``. It is not a bound on the current rate. The
 alert fires exactly when ``L_t`` reaches the tolerance (the tolerance is on
 the grid).
 
+**Restarts.** After an alert an operator may acknowledge it and start a new
+sequence: a new e-process over the frames that follow. Each sequence is valid
+on its own, given everything before its start. With the same alpha in every
+sequence, k sequences could raise a false alert with probability up to
+``k alpha``. ``sequence_alpha`` spends a lifetime alpha across sequences:
+sequence k (k = 1, 2, ...) gets ``alpha_k = alpha 6 / (pi^2 k^2)``. These sum to
+alpha (``sum 1/k^2 = pi^2 / 6``), so by the union bound the chance of any
+false alert over the whole life of a monitor is at most alpha.
+
 See ``docs/simulations/sequential.md`` for false-alarm rates and detection
 delays.
 """
@@ -330,6 +339,58 @@ def check_settings(
         raise ValueError(
             f"tolerance {tolerance} must be a multiple of grid_step {grid_step}"
         )
+
+
+SEQUENCE_SPENDING = "alpha * 6 / (pi^2 k^2)"
+
+
+def _check_spending(alpha: float, k: int) -> None:
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be strictly between 0 and 1, got {alpha}")
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        raise ValueError(f"k must be an integer of at least 1, got {k!r}")
+
+
+def sequence_alpha(alpha: float, k: int) -> float:
+    """The alpha of the k-th sequence (k = 1, 2, ...) of one monitor.
+
+    ``alpha_k = alpha 6 / (pi^2 k^2)``.
+
+    ``alpha`` is the monitor's lifetime alpha. Sequence 1 gets about 0.608
+    alpha, sequence 2 about 0.152 alpha and sequence 3 about 0.068 alpha. The
+    alert threshold of sequence k is ``log(1 / alpha_k)``, which grows like
+    ``2 log k``.
+    """
+    _check_spending(alpha, k)
+    return alpha * 6.0 / (math.pi**2 * k * k)
+
+
+def sequence_alpha_spent(alpha: float, k: int) -> float:
+    """``sum_{j <= k} sequence_alpha(alpha, j)``.
+
+    Below alpha for every k, and tends to alpha as k grows.
+    """
+    _check_spending(alpha, k)
+    return alpha * 6.0 / math.pi**2 * math.fsum(1.0 / (j * j) for j in range(1, k + 1))
+
+
+def lifetime_false_alert_bound(given: Sequence[float], alpha: float) -> float:
+    """Bound on the chance of any false alert over a monitor's whole life.
+
+    ``given`` lists the alpha each of the monitor's sequences so far was run
+    at, in order (for example a full alpha for a sequence started before
+    spending was in use). Later sequences k > len(given) are assumed to get
+    ``sequence_alpha(alpha, k)``. By the union bound the chance is at most
+    ``sum(given) + alpha - sequence_alpha_spent(alpha, len(given))``. It equals
+    ``alpha`` when every given value followed the schedule at this alpha.
+    """
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be strictly between 0 and 1, got {alpha}")
+    if any(not 0.0 < a < 1.0 for a in given):
+        raise ValueError("every given alpha must be strictly between 0 and 1")
+    k = len(given)
+    rest = alpha - (sequence_alpha_spent(alpha, k) if k else 0.0)
+    return math.fsum(given) + rest
 
 
 def monitor(

@@ -20,9 +20,12 @@ from assayr_stats.sequential import (
     check_settings,
     harm_budget,
     hypergeom_logpmf,
+    lifetime_false_alert_bound,
     monitor,
     null_max_loglik,
     period_log_evalue,
+    sequence_alpha,
+    sequence_alpha_spent,
 )
 
 
@@ -269,6 +272,95 @@ def test_false_alarms_at_the_boundary_stay_below_alpha() -> None:
             periods, 0.02, 0.05, lower_bounds=False, stop_at_alert=True
         ).alert
     assert alarms / reps <= 0.05 + 2 * math.sqrt(0.05 * 0.95 / reps)
+
+
+def test_sequence_alpha_follows_the_schedule() -> None:
+    assert sequence_alpha(0.05, 1) == pytest.approx(0.05 * 6 / math.pi**2)
+    assert sequence_alpha(0.05, 2) == pytest.approx(0.05 * 6 / math.pi**2 / 4)
+    assert sequence_alpha(0.05, 3) == pytest.approx(0.05 * 6 / math.pi**2 / 9)
+    alphas = [sequence_alpha(0.05, k) for k in range(1, 50)]
+    assert all(a > b for a, b in itertools.pairwise(alphas))
+
+
+def test_sequence_alpha_spent_stays_below_alpha_and_tends_to_it() -> None:
+    for alpha in (0.01, 0.05, 0.2):
+        spent = [sequence_alpha_spent(alpha, k) for k in (1, 2, 3, 10, 100, 10_000)]
+        assert all(s < alpha for s in spent)
+        assert all(a < b for a, b in itertools.pairwise(spent))
+        assert spent[0] == pytest.approx(sequence_alpha(alpha, 1))
+        assert spent[-1] == pytest.approx(alpha, rel=1e-4)
+        assert sequence_alpha_spent(alpha, 3) == pytest.approx(
+            sum(sequence_alpha(alpha, k) for k in (1, 2, 3))
+        )
+
+
+def test_lifetime_bound_is_alpha_on_the_schedule() -> None:
+    assert lifetime_false_alert_bound([], 0.05) == pytest.approx(0.05)
+    given = [sequence_alpha(0.05, k) for k in (1, 2, 3)]
+    assert lifetime_false_alert_bound(given, 0.05) == pytest.approx(0.05)
+
+
+def test_lifetime_bound_counts_sequences_run_at_a_full_alpha() -> None:
+    # Two sequences at a full 0.05 each (before spending), then the schedule.
+    bound = lifetime_false_alert_bound([0.05, 0.05], 0.05)
+    assert bound == pytest.approx(0.1 + 0.05 - sequence_alpha_spent(0.05, 2))
+    assert bound > 0.1
+    # A lower alpha after one scheduled sequence: what is left is at the new alpha.
+    lower = lifetime_false_alert_bound([sequence_alpha(0.05, 1)], 0.02)
+    assert lower == pytest.approx(sequence_alpha(0.05, 1) + 0.02 * (1 - 6 / math.pi**2))
+    assert lower < 0.05
+
+
+def test_spending_refuses_bad_input() -> None:
+    bad = ((0.0, 1), (1.0, 1), (0.05, 0), (0.05, -1), (0.05, 1.0), (0.05, True))
+    for alpha, k in bad:
+        with pytest.raises(ValueError):
+            sequence_alpha(alpha, k)
+        with pytest.raises(ValueError):
+            sequence_alpha_spent(alpha, k)
+    with pytest.raises(ValueError):
+        lifetime_false_alert_bound([0.05], 1.0)
+    with pytest.raises(ValueError):
+        lifetime_false_alert_bound([0.0], 0.05)
+
+
+def test_lifetime_false_alarms_with_forced_restarts_stay_below_alpha() -> None:
+    """Five sequences of 20 periods each, the rate exactly at the tolerance, each run
+    at its scheduled alpha, with a lifetime alpha of 0.5. The e-process is
+    conservative, so false alerts stay rare even then. A short Monte Carlo check;
+    the full grid is in sequential.md."""
+    rng = np.random.default_rng(20261216)
+    sizes, ks, ns = (9_000, 900, 100), (60, 120, 20), (150, 200, 50)  # rate exactly 2%
+    alpha, reps = 0.5, 300
+    any_alarm = 0
+    for _ in range(reps):
+        alarmed = False
+        for k in range(1, 6):
+            periods = [
+                PeriodCounts(
+                    sizes,
+                    ns,
+                    tuple(
+                        int(rng.hypergeometric(kk, big - kk, n))
+                        for kk, big, n in zip(ks, sizes, ns, strict=True)
+                    ),
+                )
+                for _ in range(20)
+            ]
+            # The first bet comes from an earlier frame well above the tolerance, as
+            # after a real alert: the hardest start for the new sequence.
+            alerting = PeriodCounts(sizes, ns, (9, 30, 15))
+            res = monitor(
+                periods,
+                0.02,
+                sequence_alpha(alpha, k),
+                previous=alerting,
+                lower_bounds=False,
+                stop_at_alert=True,
+            )
+            alarmed |= res.alert
+        any_alarm += alarmed
+    assert any_alarm / reps <= alpha + 2 * math.sqrt(alpha * (1 - alpha) / reps)
 
 
 def _sim_module():
